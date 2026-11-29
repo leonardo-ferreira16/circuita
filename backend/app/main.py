@@ -10,6 +10,7 @@ from app.models.maintenance_request import MaintenanceRequest
 from app.models.equipment import Equipment
 from app.models.equipment_request import EquipmentRequest
 from app.models.notification import Notification
+from app.models.audit_log import AuditLog
 
 from app.api.users import router as users_router
 from app.api.auth import router as auth_router

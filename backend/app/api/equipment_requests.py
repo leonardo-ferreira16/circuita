@@ -12,6 +12,7 @@ from app.models.equipment_request import EquipmentRequest
 from app.models.equipment import Equipment
 from app.models.enums import EquipmentRequestStatus, EquipmentLocation, UserRole
 from app.models.user import User
+from app.models.audit_log import AuditLog
 from app.api.deps import (
     require_equipment_manager_roles,
     require_requester_roles,
@@ -22,9 +23,34 @@ from app.schemas.equipment_request import (
     EquipmentRequestCreate,
     EquipmentRequestRead,
     EquipmentRequestValidate,
+    AuditLogRead,
 )
 
 router = APIRouter(prefix="/equipment-requests", tags=["Equipment Requests"])
+
+
+def record_audit(
+    session: Session,
+    entity_type: str,
+    entity_id: int,
+    action: str,
+    to_status: str,
+    user: User,
+    from_status: str | None = None,
+    notes: str | None = None,
+):
+    audit = AuditLog(
+        entity_type=entity_type,
+        entity_id=entity_id,
+        action=action,
+        from_status=from_status,
+        to_status=to_status,
+        user_id=user.id,
+        user_name=user.name,
+        notes=notes,
+        created_at=datetime.now(timezone.utc),
+    )
+    session.add(audit)
 
 
 def build_equipment_request_read(
@@ -50,6 +76,8 @@ def build_equipment_request_read(
 
         "validated_by_user_id": request.validated_by_user_id,
         "validated_by_user_name": validator.name if validator else None,
+        "validated_at": request.validated_at,
+        "validation_justification": request.validation_justification,
 
         "withdrawn_by_user_id": request.withdrawn_by_user_id,
         "withdrawn_by_user_name": withdrawn_by_user.name if withdrawn_by_user else None,
@@ -123,6 +151,18 @@ def create_equipment_requests(
     session.add(request)
     session.commit()
     session.refresh(request)
+
+    record_audit(
+        session=session,
+        entity_type="equipment_request",
+        entity_id=request.id,
+        action="CRIACAO",
+        from_status=None,
+        to_status=EquipmentRequestStatus.PENDENTE.value,
+        user=current_user,
+        notes=f"Solicitação criada: {data.justification}",
+    )
+    session.commit()
 
     create_notifications(
         session=session,
@@ -223,9 +263,25 @@ def validate_equipment_request(
 
     equipment = session.get(Equipment, request.equipment_id)
 
+    old_status = request.status.value
+    action_str = "APROVACAO" if data.status == EquipmentRequestStatus.APROVADA else "REJEICAO"
+
     request.status = data.status
     request.validated_by_user_id = current_user.id
+    request.validated_at = datetime.now(timezone.utc)
+    request.validation_justification = data.justification
     request.updated_at = datetime.now(timezone.utc)
+
+    record_audit(
+        session=session,
+        entity_type="equipment_request",
+        entity_id=request.id,
+        action=action_str,
+        from_status=old_status,
+        to_status=data.status.value,
+        user=current_user,
+        notes=data.justification or f"Solicitação {data.status.value.lower()} pelo gestor",
+    )
 
     if data.status == EquipmentRequestStatus.APROVADA:
         notification_title = "Solicitação de equipamento aprovada"
@@ -301,6 +357,7 @@ def withdraw_equipment_request(
             ),
         )
 
+    old_status = request.status.value
     equipment.quantity -= request.requested_quantity
     equipment.updated_at = datetime.now(timezone.utc)
 
@@ -308,6 +365,17 @@ def withdraw_equipment_request(
     request.withdrawn_at = datetime.now(timezone.utc)
     request.withdrawn_by_user_id = current_user.id
     request.updated_at = datetime.now(timezone.utc)
+
+    record_audit(
+        session=session,
+        entity_type="equipment_request",
+        entity_id=request.id,
+        action="RETIRADA",
+        from_status=old_status,
+        to_status=EquipmentRequestStatus.RETIRADO.value,
+        user=current_user,
+        notes=f"Retirada de {request.requested_quantity} unidade(s) confirmada no estoque físico",
+    )
 
     create_notification_for_user(
         session=session,
@@ -360,11 +428,47 @@ def cancel_own_equipment_request(
             detail="Solicitação não pode mais ser cancelada",
         )
 
+    old_status = request.status.value
     request.status = EquipmentRequestStatus.CANCELADA
     request.updated_at = datetime.now(timezone.utc)
+
+    record_audit(
+        session=session,
+        entity_type="equipment_request",
+        entity_id=request.id,
+        action="CANCELAMENTO",
+        from_status=old_status,
+        to_status=EquipmentRequestStatus.CANCELADA.value,
+        user=current_user,
+        notes="Solicitação cancelada pelo solicitante",
+    )
 
     session.add(request)
     session.commit()
     session.refresh(request)
 
     return build_equipment_request_read(request, session)
+
+
+@router.get("/{request_id}/audit-trail", response_model=list[AuditLogRead])
+def get_equipment_request_audit_trail(
+    request_id: int,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(require_viewer_roles),
+):
+    request = session.get(EquipmentRequest, request_id)
+
+    if not request:
+        raise HTTPException(
+            status_code=404,
+            detail="Solicitação não encontrada",
+        )
+
+    logs = session.exec(
+        select(AuditLog)
+        .where(AuditLog.entity_type == "equipment_request")
+        .where(AuditLog.entity_id == request_id)
+        .order_by(AuditLog.created_at.asc())
+    ).all()
+
+    return logs

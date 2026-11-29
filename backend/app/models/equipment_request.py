@@ -14,6 +14,8 @@ class EquipmentRequest(SQLModel, table=True):
     equipment_id: int = Field(foreign_key="equipments.id")
     requested_by_user_id: int = Field(foreign_key="users.id")
     validated_by_user_id: Optional[int] = Field(default=None, foreign_key="users.id")
+    validated_at: Optional[datetime] = None
+    validation_justification: Optional[str] = None
 
     withdrawn_by_user_id: Optional[int] = Field(default=None, foreign_key="users.id")
     withdrawn_at: Optional[datetime] = None

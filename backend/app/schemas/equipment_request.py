@@ -21,6 +21,8 @@ class EquipmentRequestRead(SQLModel):
 
     validated_by_user_id: Optional[int]
     validated_by_user_name: Optional[str]
+    validated_at: Optional[datetime] = None
+    validation_justification: Optional[str] = None
 
     withdrawn_by_user_id: Optional[int]
     withdrawn_by_user_name: Optional[str]
@@ -39,3 +41,17 @@ class EquipmentRequestRead(SQLModel):
 
 class EquipmentRequestValidate(SQLModel):
     status: EquipmentRequestStatus
+    justification: Optional[str] = None
+
+
+class AuditLogRead(SQLModel):
+    id: int
+    entity_type: str
+    entity_id: int
+    action: str
+    from_status: Optional[str] = None
+    to_status: str
+    user_id: int
+    user_name: Optional[str] = None
+    notes: Optional[str] = None
+    created_at: datetime
