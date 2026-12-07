@@ -4,7 +4,8 @@ import Layout from "../components/Layout";
 import api from "../api/axios";
 import { useAuth } from "../contexts/AuthContext";
 
-const API_BASE_URL = "http://127.0.0.1:8000";
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL || "https://circuita.yottatecnologia.com/api";
 
 const LOCATION_LABELS = {
   LAB_ELETRONICA: "Laboratório de Eletrônica",
